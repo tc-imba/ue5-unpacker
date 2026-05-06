@@ -1,0 +1,27 @@
+# Tools built locally via `pipeline.py install-tools`
+/vendor/jmap/
+/vendor/minidump-extractor/
+/vendor/binfold/
+/vendor/patternsleuth/
+
+# Pipeline outputs (dumps, extracted exes, generated PDBs)
+/out/
+
+# Large data files (downloaded via `uv run scripts/download_data.py`)
+/data/
+
+# Python (uv-managed)
+/.venv/
+__pycache__/
+*.pyc
+
+# IDE / editor
+/.idea/
+/.vscode/
+
+# patternsleuth runtime state (created when running its scan/report commands)
+/data.db
+/myeasylog.log
+/patterns.json
+/games/
+/reports/

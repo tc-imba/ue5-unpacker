@@ -1,0 +1,9 @@
+[project]
+name = "ue5-unpacker-tools"
+version = "0.1.0"
+description = "Python helper scripts for ue5-unpacker (data fetch)"
+requires-python = ">=3.10"
+dependencies = [
+    "gdown>=5.2",
+    "click>=8.1",
+]
