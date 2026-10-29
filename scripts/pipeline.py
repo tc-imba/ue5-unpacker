@@ -24,12 +24,44 @@ PATTERNSLEUTH = VENDOR / "patternsleuth" / "bin" / "patternsleuth.exe"
 JMAP_DUMPER = VENDOR / "jmap" / "bin" / "jmap_dumper.exe"
 DEFAULT_DATABASE = PROJECT_ROOT / "data" / "unreal.fold"
 
-# (git_url, package_or_None, install_dir_name)
-RUST_TOOLS: list[tuple[str, str | None, str]] = [
-    ("https://github.com/trumank/jmap", "jmap_dumper", "jmap"),
-    ("https://github.com/trumank/minidump-extractor", None, "minidump-extractor"),
-    ("https://github.com/trumank/binfold", None, "binfold"),
-    ("https://github.com/trumank/patternsleuth", "patternsleuth_cli", "patternsleuth"),
+# .env keys the `jmap` command understands, mapped to jmap_dumper CLI flags.
+# jmap_dumper does NOT read these as environment variables, so `jmap` passes
+# them as explicit flags. Any other .env keys (e.g. PATTERNSLEUTH_RES_* resolver
+# overrides) are left in the subprocess environment for jmap's internal resolver.
+JMAP_ENV_FLAGS: dict[str, str] = {
+    "FNAME_POOL": "--fname-pool",
+    "GUOBJECT_ARRAY": "--guobject-array",
+    "ENGINE_VERSION": "--engine-version",
+    "IMAGE_BASE": "--image-base",
+    "MODULE": "--module",
+    "BUILD_CHANGELIST": "--build-changelist",
+    "STRUCT_INFO": "--struct-info",
+    "TARGET": "--target",
+}
+JMAP_ENV_BOOL_FLAGS: dict[str, str] = {
+    "CASE_PRESERVING": "--case-preserving",
+    "PACK_FUOBJECT_ITEM": "--pack-fuobject-item",
+    # Per-build layout quirks; see the "Build layout quirks" README section.
+    "ENUM_EXTRA_FIELD": "--enum-extra-field",
+    "CHUNKED_ARRAY_COUNTS_FIRST": "--chunked-array-counts-first",
+    "USTRUCT_EXTRA_MAP": "--ustruct-extra-map",
+    "FFIELD_NEXT_FIRST": "--ffield-next-first",
+    "FFIELDCLASS_REORDERED": "--ffieldclass-reordered",
+    "STATS": "--stats",
+    "EDITOR": "--editor",
+    "FUOBJECT_FLAGS_REFCOUNT": "--fuobject-flags-refcount",
+    "ALL": "--all",
+    "NAMES": "--names",
+}
+
+# (git_url, branch_or_None, package_or_None, install_dir_name)
+RUST_TOOLS: list[tuple[str, str | None, str | None, str]] = [
+    # Fork of trumank/jmap carrying the per-build layout quirk flags (see the
+    # "Build layout quirks" README section); rebase onto upstream to update.
+    ("https://github.com/tc-imba/jmap", "ue5-unpacker", "jmap_dumper", "jmap"),
+    ("https://github.com/trumank/minidump-extractor", None, None, "minidump-extractor"),
+    ("https://github.com/trumank/binfold", None, None, "binfold"),
+    ("https://github.com/trumank/patternsleuth", None, "patternsleuth_cli", "patternsleuth"),
 ]
 
 
@@ -78,9 +110,15 @@ def cli() -> None:
 )
 def install_tools(force: bool) -> None:
     """Install vendored Rust tools via `cargo install` into vendor/<tool>/."""
-    for git_url, package, dir_name in RUST_TOOLS:
+    for git_url, branch, package, dir_name in RUST_TOOLS:
         target_dir = VENDOR / dir_name
-        cmd = ["cargo", "install", "--git", git_url]
+        # --locked: honor each tool's committed Cargo.lock. Without it, cargo
+        # resolves deps to the newest semver-compatible versions, which drifts
+        # past the commits the tool was written against (e.g. binfold vs a newer
+        # pdb_sdk whose `function_type` became Option<TypeIndex>) and fails to build.
+        cmd = ["cargo", "install", "--locked", "--git", git_url]
+        if branch is not None:
+            cmd += ["--branch", branch]
         if package is not None:
             cmd.append(package)
         cmd += ["--root", str(target_dir)]
@@ -172,12 +210,29 @@ def jmap(
             raise click.ClickException(
                 f"missing env file: {env_file} (use --env-file to override)"
             )
-    env = os.environ.copy()
     extra = parse_env_file(env_file)
-    env.update(extra)
-    click.echo(f"[env] loaded {len(extra)} vars from {env_file}")
+
+    # Translate recognized keys into jmap_dumper flags (it doesn't read them from
+    # the environment); leave the rest (e.g. PATTERNSLEUTH_RES_*) in the env.
+    cmd = [str(JMAP_DUMPER), "--minidump", str(dump_path)]
+    passthrough = dict(extra)
+    for key, flag in JMAP_ENV_FLAGS.items():
+        val = passthrough.pop(key, "")
+        if val:
+            cmd += [flag, val]
+    for key, flag in JMAP_ENV_BOOL_FLAGS.items():
+        val = passthrough.pop(key, "")
+        if val.lower() in ("1", "true", "yes", "on"):
+            cmd.append(flag)
+    cmd.append(str(output))
+
+    env = os.environ.copy()
+    env.update(passthrough)
+    click.echo(
+        f"[env] {env_file}: {len(extra) - len(passthrough)} flag(s), "
+        f"{len(passthrough)} passthrough var(s)"
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [str(JMAP_DUMPER), "--minidump", str(dump_path), str(output)]
     click.echo(f"[run] {' '.join(cmd)}")
     result = subprocess.run(cmd, env=env)
     if result.returncode != 0:

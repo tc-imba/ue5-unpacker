@@ -47,7 +47,7 @@ If you ever revisit artifact deps: add the missing derives to a forked
 - **Don't commit** anything in `out/`, `data/`, `.venv/`, `__pycache__/`, or
   `vendor/<rust-tool>/`. The `.gitignore` covers these.
 - **Do commit** `vendor/procdump/` (the bundled ProcDump binaries and EULA).
-- **Adding a Rust tool**: append a `(git_url, package_or_None, dir_name)`
+- **Adding a Rust tool**: append a `(git_url, branch_or_None, package_or_None, dir_name)`
   tuple to `RUST_TOOLS` in `scripts/pipeline.py`, add `/vendor/<dir_name>/` to
   `.gitignore`, then run `pipeline.py install-tools`. If the repo is a Cargo
   workspace with multiple bin packages, set the package field; otherwise pass
@@ -57,6 +57,15 @@ If you ever revisit artifact deps: add the missing derives to a forked
   zip contains a single top-level file it's placed directly in `data/`.
 - **Don't reach for git submodules.** Rust tools come via `cargo install`;
   ProcDump is a committed binary; large data is downloaded.
+
+- **jmap is a fork.** `RUST_TOOLS` installs `jmap_dumper` from
+  `tc-imba/jmap` branch `ue5-unpacker`, which adds the per-build layout quirk
+  flags on top of upstream `trumank/jmap`. Local checkout: `E:\jmap-patch`
+  (remotes: `origin` = upstream, `fork` = tc-imba). To pick up upstream
+  changes, rebase that branch onto `origin/master` and force-push to `fork` —
+  don't point `RUST_TOOLS` back at upstream, or the quirk flags disappear.
+  After any change, re-run jmap on Aion2/Palworld/UnrealCombatDemo and `cmp`
+  the usmaps against the committed outputs to catch regressions.
 
 ## Things that are easy to break
 

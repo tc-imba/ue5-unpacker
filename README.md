@@ -50,7 +50,7 @@ invokes `dump`.
 
 ## End-to-end workflow
 
-The full flow against a running game (using `AION2.exe` as the example —
+The full flow against a running game (using `Aion2.exe` as the example —
 substitute your own process name):
 
 ### 1. Dump the running process
@@ -59,20 +59,34 @@ Requires Administrator. ProcDump's `-r` mode clones the process so the dump
 runs without freezing the game.
 
 ```powershell
-uv run scripts/pipeline.py dump AION2.exe out\AION2\AION2.dmp
+uv run scripts/pipeline.py dump Aion2.exe out\Aion2\Aion2.dmp
 ```
 
 Produces a full memory minidump (typically several GB).
+
+Check first that the process you name is the real UE5 image and not a launcher
+shim. Some builds ship a small stub that spawns the actual engine process, in
+which case dumping the stub yields no `FNamePool`/`GUObjectArray` at all:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='Game.exe'" |
+  Select-Object ProcessId,ParentProcessId,CommandLine
+```
+
+A stub is obvious from its tiny working set and from the child process holding
+the `.uproject` argument — dump the child. For example `UnrealCombatDemo.exe`
+(7 MB) is only a launcher for `UnrealGame.exe` (2.2 GB), which is the process
+worth dumping.
 
 ### 2. Extract the game executable from the dump
 
 Pulls the game's PE image out of the minidump.
 
 ```powershell
-uv run scripts/pipeline.py extract out\AION2\AION2.dmp out\AION2\AION2.exe
+uv run scripts/pipeline.py extract out\Aion2\Aion2.dmp out\Aion2\Aion2.exe
 ```
 
-Note that the on-disk filename (e.g. `AION2.exe`) often differs from the UE5
+Note that the on-disk filename (e.g. `Aion2.exe`) often differs from the UE5
 build-time name (e.g. `Aion2-Win64-Shipping.exe`) embedded in the PE's
 CodeView debug record. The next two steps follow the embedded name.
 
@@ -82,10 +96,10 @@ Matches functions in the extracted exe against the `unreal.fold` database
 (downloaded by `download_data.py`) and writes a PDB next to the exe.
 
 ```powershell
-uv run scripts/pipeline.py analyze out\AION2\AION2.exe
+uv run scripts/pipeline.py analyze out\Aion2\Aion2.exe
 ```
 
-Output: `out\AION2\Aion2-Win64-Shipping.pdb` (binfold uses the embedded PDB
+Output: `out\Aion2\Aion2-Win64-Shipping.pdb` (binfold uses the embedded PDB
 name, not the input filename).
 
 ### 4. Generate a `.env` of UE5 addresses with patternsleuth
@@ -95,7 +109,7 @@ of resolved addresses (e.g. `FNamePool`, `GUObjectArray`, `EngineVersion`)
 that `jmap_dumper` consumes. Drop the resulting `.env` next to the dump:
 
 ```
-out/AION2/.env
+out/Aion2/.env
 ```
 
 ### 5. Dump reflection data with jmap
@@ -105,11 +119,52 @@ Output format is chosen by extension — `.usmap`, `.jmap`, `.jmap.gz`, or
 `.h`/`.hpp`.
 
 ```powershell
-uv run scripts/pipeline.py jmap out\AION2\AION2.dmp out\AION2\AION2.usmap
+uv run scripts/pipeline.py jmap out\Aion2\Aion2.dmp out\Aion2\Aion2.usmap
 ```
 
 The default `--env-file` is `.env` next to the dump; pass `--env-file` to
 override.
+
+### Build layout quirks
+
+Engine version alone does not pin down struct layout: individual builds shift
+fields around, so two different UE 5.1 games can need different layouts. These
+are opt-in `.env` booleans (set to `1`) rather than version checks, because a
+version check would misfire on every other build of the same version:
+
+| `.env` key | jmap flag | Symptom when it is wrong |
+|---|---|---|
+| `ENUM_EXTRA_FIELD` | `--enum-extra-field` | `Invalid ECppForm discriminant: N` |
+| `STATS` | `--stats` | `unexpected null ptr` / `out of range integral type conversion` |
+| `CASE_PRESERVING` | `--case-preserving` | `invalid utf-8 sequence` |
+| `PACK_FUOBJECT_ITEM` | `--pack-fuobject-item` | `Only read 0/8 bytes starting at address ...` |
+| `CHUNKED_ARRAY_COUNTS_FIRST` | `--chunked-array-counts-first` | `Only read 0/8 bytes` at a small two-int address like `0x300000041` (chunk counts read as the `Objects` pointer) |
+| `USTRUCT_EXTRA_MAP` | `--ustruct-extra-map` | dies on the first `UClass` (`/Script/CoreUObject:Object`) |
+| `FFIELD_NEXT_FIRST` | `--ffield-next-first` | property owner/next chain read swapped |
+| `FFIELDCLASS_REORDERED` | `--ffieldclass-reordered` | garbage read via `FFieldClass` (e.g. `0x200000004d000018`) |
+
+`STATS`, `EDITOR` and `FUOBJECT_FLAGS_REFCOUNT` are upstream jmap flags; the
+rest come from the `tc-imba/jmap` fork that `install-tools` builds.
+
+Known so far: Palworld's modified 5.1 needs `ENUM_EXTRA_FIELD`; the stock 5.1
+packaged Development build of UnrealCombatDemo needs `STATS` (its
+`FUObjectItem` carries a trailing `StatID`, making the stride `0x20`, not
+`0x18`); Aion2 (5.3) needs none; Phantom Blade Zero's custom 5.7
+(`CL-301524_JKS-17219`) needs `CHUNKED_ARRAY_COUNTS_FIRST`,
+`USTRUCT_EXTRA_MAP`, `FFIELD_NEXT_FIRST` and `FFIELDCLASS_REORDERED`.
+
+To diagnose a new build, note that `jmap_dumper` dumps objects concurrently, so
+the last `-v` line printed is *not* the object that failed. Force sequential
+order first, then compare the reported layout against the dump:
+
+```powershell
+$env:JMAP_CONCURRENCY=1   # then run jmap with -v
+```
+
+`out/UnrealCombatDemo/probe_mem.py` is a standalone minidump reader for exactly
+this: it walks `GUObjectArray` and prints `InternalIndex` per slot. The index is
+contiguous (`0,1,2,...`) only at the correct `FUObjectItem` stride, which
+identifies the stride without needing symbols.
 
 ### Final outputs (under `out/<game>/`)
 
@@ -141,9 +196,9 @@ override.
 
 ## Adding a vendored Rust tool
 
-Append a `(git_url, package_or_None, dir_name)` entry to `RUST_TOOLS` in
-`scripts/pipeline.py`. Use `None` for the package when the repo has a single
-binary; otherwise specify the package containing the binary you want. Then
+Append a `(git_url, branch_or_None, package_or_None, dir_name)` entry to `RUST_TOOLS` in
+`scripts/pipeline.py`. Use `None` for the branch to track the default branch,
+and `None` for the package when the repo has a single binary; otherwise specify the package containing the binary you want. Then
 re-run `pipeline.py install-tools`.
 
 ## Adding a downloaded data asset
