@@ -133,16 +133,32 @@ def install_tools(force: bool) -> None:
     "output",
     type=click.Path(dir_okay=False, path_type=pathlib.Path),
 )
-def dump(process: str, output: pathlib.Path) -> None:
-    """Dump PROCESS (name or PID) to OUTPUT using ProcDump -r (clone mode)."""
+@click.option(
+    "--clone/--no-clone",
+    default=True,
+    show_default=True,
+    help="Clone the process before dumping; --no-clone may pause the process "
+    "while writing the dump.",
+)
+def dump(process: str, output: pathlib.Path, clone: bool) -> None:
+    """Dump PROCESS (name or PID) to OUTPUT using ProcDump."""
     if not PROCDUMP.is_file():
         raise click.ClickException(f"missing: {PROCDUMP}")
     output.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [str(PROCDUMP), "-accepteula", "-ma", "-r", process, str(output)]
+    cmd = [str(PROCDUMP), "-accepteula", "-ma"]
+    if clone:
+        cmd.append("-r")
+    cmd += [process, str(output)]
     click.echo(f"[run] {' '.join(cmd)}")
     subprocess.run(cmd, check=False)
     if not output.is_file():
-        raise click.ClickException(f"procdump did not produce {output}")
+        hint = (
+            " Retry with --no-clone to capture directly if clone mode failed; "
+            "this may pause the process while writing the dump."
+            if clone
+            else " Check the ProcDump output above and confirm the target is still running."
+        )
+        raise click.ClickException(f"procdump did not produce {output}.{hint}")
     click.echo(f"[ok] dump written to {output}")
 
 
@@ -257,6 +273,13 @@ def patternsleuth_cmd(ctx: click.Context, args: tuple[str, ...]) -> None:
 @cli.command(name="all")
 @click.argument("process")
 @click.option(
+    "--clone/--no-clone",
+    default=True,
+    show_default=True,
+    help="Clone the process before dumping; --no-clone may pause the process "
+    "while writing the dump.",
+)
+@click.option(
     "--workdir",
     type=click.Path(file_okay=False, path_type=pathlib.Path),
     help="Output directory (default: out/<stem>).",
@@ -276,6 +299,7 @@ def patternsleuth_cmd(ctx: click.Context, args: tuple[str, ...]) -> None:
 def run_all(
     ctx: click.Context,
     process: str,
+    clone: bool,
     workdir: pathlib.Path | None,
     exe_name: str | None,
     database: pathlib.Path,
@@ -290,7 +314,7 @@ def run_all(
     workdir.mkdir(parents=True, exist_ok=True)
 
     dump_path = workdir / f"{stem}.dmp"
-    ctx.invoke(dump, process=process, output=dump_path)
+    ctx.invoke(dump, process=process, output=dump_path, clone=clone)
 
     extracted_exe = workdir / exe_name
     ctx.invoke(extract, dump_path=dump_path, output_exe=extracted_exe)

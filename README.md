@@ -36,12 +36,12 @@ After this, the project is ready. To **update** any vendored tool later, rerun
 
 ```bash
 uv run scripts/pipeline.py install-tools [--force]
-uv run scripts/pipeline.py dump <process> <output.dmp>
+uv run scripts/pipeline.py dump <process> <output.dmp> [--no-clone]
 uv run scripts/pipeline.py extract <dump.dmp> <output.exe>
 uv run scripts/pipeline.py analyze <exe> [--database <unreal.fold>]
 uv run scripts/pipeline.py patternsleuth <patternsleuth-args...>
 uv run scripts/pipeline.py jmap <dump.dmp> <output.usmap> [--env-file <.env>]
-uv run scripts/pipeline.py all <process>
+uv run scripts/pipeline.py all <process> [--no-clone]
 ```
 
 `dump` requires Administrator privileges. Open a Developer Command Prompt as
@@ -63,6 +63,18 @@ uv run scripts/pipeline.py dump Aion2.exe out\Aion2\Aion2.dmp
 ```
 
 Produces a full memory minidump (typically several GB).
+
+If clone mode fails (for example, with `Target process no longer running` and
+`0x800707D1` while the game is still running), try a direct capture:
+
+```powershell
+uv run scripts/pipeline.py dump ArcheAgeChronicles.exe out\ArcheAgeChronicles\ArcheAgeChronicles.dmp --no-clone
+```
+
+`--no-clone` omits ProcDump's `-r` flag and may pause the game while the dump
+is written. It is also available on `all`. This is a diagnostic alternative;
+the error alone does not identify the cause or guarantee direct capture will
+succeed. Check that the target is still running and use an Administrator shell.
 
 Check first that the process you name is the real UE5 image and not a launcher
 shim. Some builds ship a small stub that spawns the actual engine process, in
@@ -205,3 +217,22 @@ re-run `pipeline.py install-tools`.
 
 Append a `(file_id, filename)` tuple to `ASSETS` in
 `scripts/download_data.py` and re-run the script.
+
+### Rebuilding on a different PC
+
+Use an x64 Visual Studio Developer Command Prompt with the C++ workload, Rust
+MSVC and uv. Run `uv sync --locked` first. For a local jmap checkout run
+`build_jmap.bat <path-to-jmap>` from this directory. The default is a sibling
+jmap-patch checkout. For the original installed toolchain use the revisions
+below with cargo install --locked --git URL --rev SHA and the corresponding
+vendor root instead of building from a moving branch.
+
+| Root | Repository | Revision | Package |
+| --- | --- | --- | --- |
+| vendor/jmap | tc-imba/jmap | 904cd0602d78501497dea29c909023b3a7c4b347 | jmap_dumper |
+| vendor/minidump-extractor | trumank/minidump-extractor | 56449d9f3075e0220c4877a2859b12758fd1dd9a | default |
+| vendor/binfold | trumank/binfold | 04e42b15b1b5665bbdf84460934e95ac82d60dbd | default |
+| vendor/patternsleuth | trumank/patternsleuth | da8bfe4c5a464be0ef225c2c9a6ccaa2d9284018 | patternsleuth_cli |
+
+Back up build-specific mappings and overrides privately. Never commit memory
+dumps, local profiles or keys. Verify mappings against the matching client build.
